@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api/client.js';
-import { Badge, Button, Card, CardHeader, ErrorState, Field, Icon, Loading, Modal, Select, Textarea, cx, useToast } from '../components/ui.jsx';
+import { Badge, Button, Card, CardHeader, ConfirmDelete, ErrorState, Field, Icon, Loading, Modal, Select, Textarea, cx, useToast } from '../components/ui.jsx';
 import { useAuth } from '../lib/auth.jsx';
 import { METHOD, SLOT, STATUS, dateTime, minutesSince, paymentStatusLabel, phone, rs, telLink, time, waLink } from '../lib/format.js';
 import { useAction, useQuery } from '../lib/hooks.js';
@@ -21,6 +21,8 @@ export default function OrderDetailPage() {
   const order = useQuery(() => api.get(`/admin/orders/${id}`), [id], { interval: 30000 });
   const [modal, setModal] = useState(null); // 'cancel' | 'reject'
   const [note, setNote] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const navigate = useNavigate();
 
   if (order.error && !order.data) return <ErrorState error={order.error} onRetry={order.reload} />;
   if (!order.data) return <Loading />;
@@ -44,6 +46,17 @@ export default function OrderDetailPage() {
 
   const stepIndex = STEPS.indexOf(o.status);
 
+  async function deleteOrder() {
+    try {
+      await api.del(`/admin/orders/${o.id}`);
+      toast(`${o.order_number} deleted`, 'success');
+      window.dispatchEvent(new Event('kivo:data-changed'));
+      navigate('/orders', { replace: true });
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
   return (
     <>
       <div className="no-print">
@@ -62,6 +75,7 @@ export default function OrderDetailPage() {
           </div>
           <div className="flex flex-wrap gap-2">
             <Button icon="print" onClick={() => window.print()}>Packing slip</Button>
+            <Button variant="dangerSoft" icon="trash" onClick={() => setConfirmDelete(true)}>Delete</Button>
             {!closed && !isPacker && o.next_statuses.includes('cancelled') && <Button variant="dangerSoft" onClick={() => { setNote(''); setModal('cancel'); }}>Cancel order</Button>}
             {next && !packerBlocked && (
               <Button
@@ -259,6 +273,11 @@ export default function OrderDetailPage() {
           <Textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="Or write the reason" />
         </Field>
       </Modal>
+      <ConfirmDelete open={confirmDelete} title={`Delete ${o.order_number}?`} onConfirm={deleteOrder} onClose={() => setConfirmDelete(false)}>
+        This removes the order from {o.customer_name} and its payment record.
+        {!closed && ' The stock it was holding goes back on the shelf.'}
+        {' '}To keep a record instead, use <b>Cancel order</b>.
+      </ConfirmDelete>
     </>
   );
 }

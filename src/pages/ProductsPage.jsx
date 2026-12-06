@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { api } from '../api/client.js';
-import { Badge, Button, Card, Empty, ErrorState, Field, Icon, Input, Loading, Modal, PageHeader, SearchInput, Select, Table, Td, Textarea, Th, Toggle, cx, useToast } from '../components/ui.jsx';
+import { Badge, Button, Card, ConfirmDelete, Empty, ErrorState, Field, Icon, Input, Loading, Modal, PageHeader, SearchInput, Select, Table, Td, Textarea, Th, Toggle, cx, useToast } from '../components/ui.jsx';
 import { rs } from '../lib/format.js';
 import { useAction, useQuery } from '../lib/hooks.js';
 
@@ -15,6 +15,20 @@ export default function ProductsPage() {
   const settings = useQuery(() => api.get('/admin/settings'), []);
   const [editing, setEditing] = useState(null); // product | 'new'
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [deleting, setDeleting] = useState(null); // product waiting for delete confirmation
+
+  async function deleteProduct() {
+    const p = deleting;
+    try {
+      await api.del(`/admin/products/${p.id}`);
+      products.setData((all) => all.filter((x) => x.id !== p.id));
+      setDeleting(null);
+      toast(`${p.name} deleted`, 'success');
+      window.dispatchEvent(new Event('kivo:data-changed'));
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
 
   const list = useMemo(() => {
     const needle = q.toLowerCase();
@@ -86,7 +100,12 @@ export default function ProductsPage() {
                     {p.low_stock_variants > 0 && <Badge tone="amber" className="ml-2">{p.low_stock_variants} low</Badge>}
                   </Td>
                   <Td><Toggle checked={p.is_active} disabled={pending === `active:${p.id}`} onChange={() => toggleActive(p)} label={`Show ${p.name} in store`} /></Td>
-                  <Td align="right"><Button size="sm" variant="ghost" icon="edit" onClick={() => setEditing(p)}>Edit</Button></Td>
+                  <Td align="right">
+                    <div className="flex justify-end gap-1">
+                      <Button size="sm" variant="ghost" icon="edit" onClick={() => setEditing(p)}>Edit</Button>
+                      <Button size="sm" variant="ghost" icon="trash" className="text-rose-600 hover:bg-rose-50" onClick={() => setDeleting(p)} aria-label={`Delete ${p.name}`} title="Delete product" />
+                    </div>
+                  </Td>
                 </tr>
               ))}
             </tbody>
@@ -106,6 +125,10 @@ export default function ProductsPage() {
           }}
         />
       )}
+      <ConfirmDelete open={!!deleting} title={`Delete ${deleting?.name}?`} onConfirm={deleteProduct} onClose={() => setDeleting(null)}>
+        This removes the product, its {deleting?.variants.length || 0} {deleting?.variants.length === 1 ? 'variant' : 'variants'}, their stock history and its images.
+        Past orders keep their own copy. To only hide it from the store, turn off <b>Live</b> instead.
+      </ConfirmDelete>
       {bulkOpen && <BulkPrice onClose={() => setBulkOpen(false)} onDone={() => { products.reload(); setBulkOpen(false); }} products={products.data || []} />}
     </>
   );
@@ -125,6 +148,9 @@ function ProductEditor({ product, categories, onClose, onSaved }) {
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const fileRef = useRef(null);
+  // Remember what a failed save already created, so "Save" again updates it instead of duplicating it
+  const savedIdRef = useRef(product?.id ?? null);
+  const createdRef = useRef({});
 
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
   const setV = (key, k, val) => setVariants((vs) => vs.map((v) => (v.key === key ? { ...v, [k]: val } : v)));
@@ -154,14 +180,18 @@ function ProductEditor({ product, categories, onClose, onSaved }) {
     setSaving(true);
     try {
       const body = { ...f, image_url: f.image_url || f.images[0]?.url || '' };
-      const p = isNew ? await api.post('/admin/products', body) : await api.patch(`/admin/products/${product.id}`, body);
+      const p = savedIdRef.current ? await api.patch(`/admin/products/${savedIdRef.current}`, body) : await api.post('/admin/products', body);
+      savedIdRef.current = p.id;
       for (const v of live) {
         const payload = { label: v.label, sku: v.sku, price: Number(v.price), old_price: v.old_price === '' || v.old_price === null ? null : Number(v.old_price), is_active: v.is_active };
-        if (v.id) {
-          const orig = product.variants.find((x) => x.id === v.id);
-          if (Object.keys(payload).some((k) => payload[k] !== orig[k])) await api.patch(`/admin/variants/${v.id}`, payload);
+        const existing = v.id ? product.variants.find((x) => x.id === v.id) : createdRef.current[v.key];
+        if (existing) {
+          if (Object.keys(payload).some((k) => payload[k] !== existing[k])) {
+            const updated = await api.patch(`/admin/variants/${existing.id}`, payload);
+            if (!v.id) createdRef.current[v.key] = updated;
+          }
         } else {
-          await api.post(`/admin/products/${p.id}/variants`, { ...payload, stock_qty: Number(v.stock_qty) || 0 });
+          createdRef.current[v.key] = await api.post(`/admin/products/${p.id}/variants`, { ...payload, stock_qty: Number(v.stock_qty) || 0 });
         }
       }
       onSaved(await api.get(`/admin/products/${p.id}`));
@@ -174,7 +204,7 @@ function ProductEditor({ product, categories, onClose, onSaved }) {
   }
 
   return (
-    <Modal open size="lg" onClose={onClose} title={isNew ? 'Add product' : `Edit ${product.name}`} footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" loading={saving} onClick={save}>{isNew ? 'Add product' : 'Save changes'}</Button></>}>
+    <Modal open size="lg" onClose={onClose} title={isNew ? 'Add product' : `Edit ${product.name}`} footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" loading={saving} disabled={uploading} onClick={save}>{uploading ? 'Uploading image…' : isNew ? 'Add product' : 'Save changes'}</Button></>}>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Name" className="sm:col-span-2"><Input value={f.name} onChange={set('name')} placeholder="Meezan Canola Cooking Oil" /></Field>
         <Field label="Brand"><Input value={f.brand} onChange={set('brand')} /></Field>

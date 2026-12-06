@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api } from '../api/client.js';
-import { Badge, Button, Card, CardHeader, ErrorState, Field, Icon, Input, Loading, Modal, PageHeader, Select, Toggle, cx, useToast } from '../components/ui.jsx';
+import { Badge, Button, Card, CardHeader, ConfirmDelete, ErrorState, Field, Icon, Input, Loading, Modal, PageHeader, Select, Toggle, cx, useToast } from '../components/ui.jsx';
 import { rs } from '../lib/format.js';
 import { useAction, useQuery } from '../lib/hooks.js';
 
@@ -12,6 +12,22 @@ export default function CatalogPage() {
   const variants = useQuery(() => api.get('/admin/variants'), []);
   const [editCat, setEditCat] = useState(null);
   const [editBundle, setEditBundle] = useState(null);
+  const [deletingCat, setDeletingCat] = useState(null); // category waiting for delete confirmation
+
+  async function deleteCategory() {
+    const c = deletingCat;
+    try {
+      await api.del(`/admin/categories/${c.id}`);
+      cats.setData((all) => all.filter((x) => x.id !== c.id));
+      setDeletingCat(null);
+      toast(`${c.name} deleted`, 'success');
+      window.dispatchEvent(new Event('kivo:data-changed'));
+    } catch (err) {
+      // e.g. "Oils still has 3 products. Move them to another category or delete them first."
+      toast(err.message, 'error');
+      setDeletingCat(null);
+    }
+  }
 
   const patchCat = (c, body, msg) => act(`cat:${c.id}`, async () => { await api.patch(`/admin/categories/${c.id}`, body); await cats.reload(); }, msg);
   const patchBundle = (b, body, msg) => act(`bundle:${b.id}`, async () => { const u = await api.patch(`/admin/bundles/${b.id}`, body); bundles.setData((all) => all.map((x) => (x.id === u.id ? u : x))); }, msg);
@@ -37,6 +53,7 @@ export default function CatalogPage() {
                   </div>
                   <Toggle checked={c.is_active} disabled={pending === `cat:${c.id}`} onChange={(v) => patchCat(c, { is_active: v }, v ? `${c.name} shown` : `${c.name} hidden`)} label={`Show ${c.name}`} />
                   <Button size="sm" variant="ghost" icon="edit" onClick={() => setEditCat(c)} aria-label={`Edit ${c.name}`} />
+                  <Button size="sm" variant="ghost" icon="trash" className="text-rose-600 hover:bg-rose-50" onClick={() => setDeletingCat(c)} aria-label={`Delete ${c.name}`} title="Delete category" />
                 </li>
               ))}
             </ul>
@@ -85,6 +102,10 @@ export default function CatalogPage() {
 
       {editCat && <CategoryModal c={editCat === 'new' ? null : editCat} onClose={() => setEditCat(null)} onSaved={() => { cats.reload(); setEditCat(null); }} />}
       {editBundle && <BundleModal b={editBundle === 'new' ? null : editBundle} variants={variants.data || []} onClose={() => setEditBundle(null)} onSaved={() => { bundles.reload(); setEditBundle(null); }} />}
+      <ConfirmDelete open={!!deletingCat} title={`Delete ${deletingCat?.name}?`} onConfirm={deleteCategory} onClose={() => setDeletingCat(null)}>
+        This removes the category and its image. A category that still has products (live or hidden) can’t be deleted:
+        move them to another category or delete them first. To only hide it from the store, turn its toggle off instead.
+      </ConfirmDelete>
     </>
   );
 }
@@ -93,6 +114,7 @@ function CategoryModal({ c, onClose, onSaved }) {
   const toast = useToast();
   const [f, setF] = useState({ name: c?.name || '', name_urdu: c?.name_urdu || '', tagline: c?.tagline || '', image_url: c?.image_url || '' });
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
   async function save() {
     setBusy(true);
@@ -103,20 +125,25 @@ function CategoryModal({ c, onClose, onSaved }) {
     } catch (e) { toast(e.message, 'error'); } finally { setBusy(false); }
   }
   return (
-    <Modal open onClose={onClose} title={c ? `Edit ${c.name}` : 'Add category'} footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" loading={busy} disabled={!f.name.trim()} onClick={save}>Save</Button></>}>
+    <Modal open onClose={onClose} title={c ? `Edit ${c.name}` : 'Add category'} footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" loading={busy} disabled={!f.name.trim() || uploading} onClick={save}>{uploading ? 'Uploading image…' : 'Save'}</Button></>}>
       <div className="grid gap-3">
         <Field label="Name"><Input value={f.name} onChange={set('name')} /></Field>
         <Field label="Name in Urdu"><Input value={f.name_urdu} onChange={set('name_urdu')} dir="rtl" /></Field>
         <Field label="Tagline" hint="Brands shown under the name, e.g. Meezan, Eva, Dalda"><Input value={f.tagline} onChange={set('tagline')} /></Field>
-        <ImageField value={f.image_url} onChange={(url) => setF((x) => ({ ...x, image_url: url }))} />
+        <ImageField value={f.image_url} onChange={(url) => setF((x) => ({ ...x, image_url: url }))} onBusyChange={setUploading} />
       </div>
     </Modal>
   );
 }
 
-function ImageField({ value, onChange }) {
+function ImageField({ value, onChange, onBusyChange }) {
   const toast = useToast();
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusyState] = useState(false);
+  // Tell the form an upload is running so it can't be saved without the image
+  const setBusy = (v) => {
+    setBusyState(v);
+    onBusyChange?.(v);
+  };
   return (
     <Field label="Image">
       <div className="flex items-center gap-3">
@@ -140,6 +167,7 @@ function BundleModal({ b, variants, onClose, onSaved }) {
   const [f, setF] = useState({ name: b?.name || '', subtitle: b?.subtitle || '', price: b?.price || '', old_price: b?.old_price || '', tag: b?.tag || '', image_url: b?.image_url || '' });
   const [items, setItems] = useState(() => (b?.items || []).map((i) => ({ variant_id: i.variant_id, qty: i.qty, display_text: i.display_text })));
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
   const active = variants.filter((v) => v.is_active);
   const itemsValue = items.reduce((s, i) => s + (variants.find((v) => String(v.id) === String(i.variant_id))?.price || 0) * (Number(i.qty) || 0), 0);
@@ -155,14 +183,14 @@ function BundleModal({ b, variants, onClose, onSaved }) {
   }
 
   return (
-    <Modal open size="lg" onClose={onClose} title={b ? `Edit ${b.name}` : 'Add bundle'} footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" loading={busy} disabled={!f.name.trim() || !(Number(f.price) > 0)} onClick={save}>Save</Button></>}>
+    <Modal open size="lg" onClose={onClose} title={b ? `Edit ${b.name}` : 'Add bundle'} footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" loading={busy} disabled={!f.name.trim() || !(Number(f.price) > 0) || uploading} onClick={save}>{uploading ? 'Uploading image…' : 'Save'}</Button></>}>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Name"><Input value={f.name} onChange={set('name')} /></Field>
         <Field label="Subtitle"><Input value={f.subtitle} onChange={set('subtitle')} placeholder="Ideal for 4–6 family members" /></Field>
         <Field label="Price" hint={itemsValue ? `Items add up to ${rs(itemsValue)}` : undefined}><Input type="number" prefix="Rs." value={f.price} onChange={set('price')} /></Field>
         <Field label="Was price"><Input type="number" prefix="Rs." value={f.old_price} onChange={set('old_price')} /></Field>
         <Field label="Tag"><Input value={f.tag} onChange={set('tag')} placeholder="Best Value Saver" /></Field>
-        <ImageField value={f.image_url} onChange={(url) => setF((x) => ({ ...x, image_url: url }))} />
+        <ImageField value={f.image_url} onChange={(url) => setF((x) => ({ ...x, image_url: url }))} onBusyChange={setUploading} />
       </div>
       <div className="mt-5">
         <div className="mb-2 flex items-center justify-between">

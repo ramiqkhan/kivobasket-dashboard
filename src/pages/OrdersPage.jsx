@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api/client.js';
-import { Badge, Button, Card, Empty, ErrorState, Icon, Loading, PageHeader, SearchInput, Select, Table, Tabs, Td, Th, cx } from '../components/ui.jsx';
+import { Badge, Button, Card, ConfirmDelete, Empty, ErrorState, Icon, Loading, PageHeader, SearchInput, Select, Table, Tabs, Td, Th, cx, useToast } from '../components/ui.jsx';
 import { METHOD, STATUS, minutesSince, paymentStatusLabel, phone, rs, time, date } from '../lib/format.js';
 import { useQuery } from '../lib/hooks.js';
 
@@ -19,6 +19,8 @@ export default function OrdersPage() {
   const [q, setQ] = useState(params.get('q') || '');
   const [debouncedQ, setDebouncedQ] = useState(q);
   const [freshIds, setFreshIds] = useState(new Set());
+  const [deleting, setDeleting] = useState(null); // order waiting for delete confirmation
+  const toast = useToast();
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQ(q), 250);
@@ -57,6 +59,19 @@ export default function OrdersPage() {
     [data],
   );
   const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1;
+
+  async function deleteOrder() {
+    const o = deleting;
+    try {
+      await api.del(`/admin/orders/${o.id}`);
+      setDeleting(null);
+      toast(`${o.order_number} deleted`, 'success');
+      reload();
+      window.dispatchEvent(new Event('kivo:data-changed'));
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
 
   return (
     <>
@@ -151,7 +166,20 @@ export default function OrdersPage() {
                       <Td>
                         <Badge tone={st.tone} dot>{st.label}</Badge>
                       </Td>
-                      <Td className="text-slate-300"><Icon name="chevronRight" /></Td>
+                      <Td>
+                        <div className="flex items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); setDeleting(o); }}
+                            className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                            title="Delete order"
+                            aria-label={`Delete ${o.order_number}`}
+                          >
+                            <Icon name="trash" />
+                          </button>
+                          <Icon name="chevronRight" className="size-4 text-slate-300" />
+                        </div>
+                      </Td>
                     </tr>
                   );
                 })}
@@ -170,6 +198,10 @@ export default function OrdersPage() {
           </>
         )}
       </Card>
+      <ConfirmDelete open={!!deleting} title={`Delete ${deleting?.order_number}?`} onConfirm={deleteOrder} onClose={() => setDeleting(null)}>
+        This removes the order from {deleting?.customer_name} and its payment record.
+        {deleting && deleting.status !== 'delivered' && deleting.status !== 'cancelled' && ' The stock it was holding goes back on the shelf.'}
+      </ConfirmDelete>
     </>
   );
 }

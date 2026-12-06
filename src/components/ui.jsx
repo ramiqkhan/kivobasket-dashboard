@@ -37,6 +37,7 @@ const PATHS = {
   menu: 'M4 6h16M4 12h16M4 18h16',
   external: 'M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6',
   play: 'M5 3l14 9-14 9z',
+  trash: 'M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6',
   box: 'M21 16V8a2 2 0 0 0-1-1.7l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.7l7 4a2 2 0 0 0 2 0l7-4a2 2 0 0 0 1-1.7z',
   clock: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2',
 };
@@ -278,6 +279,34 @@ export function Modal({ open, onClose, title, subtitle, children, footer, size =
         {footer && <div className="flex justify-end gap-2 border-t border-slate-100 bg-slate-50/60 px-5 py-3 sm:rounded-b-2xl">{footer}</div>}
       </div>
     </div>
+  );
+}
+
+/** "Are you sure?" dialog for permanent actions. `onConfirm` may be async; the button shows a spinner meanwhile. */
+export function ConfirmDelete({ open, title, children, confirmLabel = 'Delete', onConfirm, onClose }) {
+  const [busy, setBusy] = useState(false);
+  const confirm = async () => {
+    setBusy(true);
+    try {
+      await onConfirm();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      open={open}
+      size="sm"
+      onClose={busy ? () => {} : onClose}
+      title={title}
+      footer={<>
+        <Button onClick={onClose} disabled={busy}>Cancel</Button>
+        <Button variant="danger" icon="trash" loading={busy} onClick={confirm}>{confirmLabel}</Button>
+      </>}
+    >
+      <div className="text-sm text-slate-600">{children}</div>
+      <p className="mt-3 text-xs font-medium text-rose-700">This can’t be undone.</p>
+    </Modal>
   );
 }
 
