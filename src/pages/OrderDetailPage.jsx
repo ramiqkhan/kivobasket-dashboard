@@ -165,6 +165,7 @@ export default function OrderDetailPage() {
                 <div>
                   <p className="font-medium text-slate-900">{o.customer_name}</p>
                   <p className="text-slate-600 tabular-nums">{phone(o.customer_phone)}</p>
+                  {o.customer_email && <a href={`mailto:${o.customer_email}`} className="text-[13px] text-emerald-700 hover:underline break-all">{o.customer_email}</a>}
                 </div>
                 <div className="flex gap-2">
                   <a href={telLink(o.customer_phone)} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white px-2.5 text-[13px] font-medium text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50"><Icon name="phone" className="size-3.5" /> Call</a>
